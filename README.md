@@ -1,24 +1,26 @@
 # barycentre_kernel
 
-a tiny C++ kernel that does one thing fast on an Apple M6:
+fast `R · S_i · R` for batches of 20×20 SPD matrices, fp64, on Apple SME (M6).
 
 ```
-Y_i = R · S_i · R      for a whole batch of 20×20 covariance matrices, fp64, one shared R
+Y_i = R · S_i · R      i = 0 … n-1,   one shared symmetric R
 ```
 
-it's the inner loop of the Karcher mean (R = X^-1/2) and the Bures–Wasserstein
-barycentre (R = X^1/2) in my covariance forecaster,
-[RFD](https://github.com/AdarshArunEire/Riemannian-Factor-Dynamics). fits were
-too slow to sweep seeds overnight, so i went down the rabbit hole.
+the inner loop of the Karcher mean (R = X^-1/2) and Bures–Wasserstein
+barycentre (R = X^1/2) in [RFD](https://github.com/AdarshArunEire/Riemannian-Factor-Dynamics).
 
-## main result
+## when to use it
 
-> **SME kernel: 192 ns per matrix on one M6 core.** 3.3× faster than calling
-> Accelerate per matrix, 4× faster than NumPy.
->
-> **but** batched Accelerate (whole batch = 2 dgemm calls) does **152 ns** if you
-> re-order S once per fit. so if your S is fixed, use that. the SME kernel wins
-> (192 vs 524) when S is new every call and you can't pre-pack.
+| your situation | use | ns/matrix |
+|---|---|---:|
+| new S batch every call (one-shot whitening / re-centering) | **this kernel, `step6_sme`** | **192** |
+| same S for many calls (fixed-point iterations in a fit) | **batched Accelerate, `step0b`**: pack S once, 2 dgemm per batch | **152** |
+| no SME on the chip | `step5_neon` | 426 |
+| don't do | dgemm per matrix / NumPy | 638 / 775 |
+
+one M6 core, n = 4096. packing S costs a full copy of the batch, so it only
+pays off if you reuse it: pack every call and batched Accelerate drops to 524.
+(RFD's own fits are the second row. so for RFD: batched Accelerate.)
 
 ## results
 
