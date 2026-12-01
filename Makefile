@@ -33,8 +33,11 @@ bench: all
 	@if [ -x $(PY) ]; then $(PY) bench/step0_numpy.py | tee results/numpy.md; \
 	 else echo "(no .venv: run 'make venv' to add the NumPy reference)"; fi
 
+# Needs a recent Python: NumPy 2.0 (the newest for macOS's Python 3.9) prints
+# spurious "divide by zero in matmul" warnings on this machine; 2.5 does not.
+VENV_PYTHON := $(shell command -v python3.13 || command -v python3)
 venv:
-	python3 -m venv .venv && $(PY) -m pip install -q numpy
+	$(VENV_PYTHON) -m venv .venv && $(PY) -m pip install -q numpy
 
 clean:
 	rm -rf build

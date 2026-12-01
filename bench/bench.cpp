@@ -151,7 +151,12 @@ double time_kernel(Kernel fn, const double* R, const double* S, double* Y, std::
 }  // namespace
 
 int main() {
+    // Accelerate may otherwise spread work over several threads; every kernel
+    // here is measured single-threaded, so make the baseline single-threaded too.
+    BLASSetThreading(BLAS_THREADING_SINGLE_THREADED);
+
     const std::vector<Entry> kernels = {
+        {"0 Accelerate 2x cblas_dgemm", step0_accelerate, true},
         {"1 naive ijk (runtime m)", naive20, true},
     };
 
