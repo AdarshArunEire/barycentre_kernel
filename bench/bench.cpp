@@ -160,6 +160,7 @@ int main() {
         {"1 naive ijk (runtime m)", naive20, true},
         {"2 template<20> ikj restrict aligned", step2_template, true},
         {"3 symmetry: upper triangle + mirror", step3_symmetric, true},
+        {"4 fused R*S rows, 2-row blocking", step4_fused, true},
     };
 
     constexpr std::size_t kMaxN = 4096;
