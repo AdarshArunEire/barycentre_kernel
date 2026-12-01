@@ -162,6 +162,7 @@ int main() {
         {"3 symmetry: upper triangle + mirror", step3_symmetric, true},
         {"4 fused R*S rows, 2-row blocking", step4_fused, true},
         {"5 NEON float64x2 intrinsics", step5_neon, true},
+        {"6 SME FMOPA za64, streaming per batch", step6_sme, sme_available() == 1},
     };
 
     constexpr std::size_t kMaxN = 4096;
