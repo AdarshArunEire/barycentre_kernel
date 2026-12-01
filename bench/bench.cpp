@@ -158,6 +158,7 @@ int main() {
     const std::vector<Entry> kernels = {
         {"0 Accelerate 2x cblas_dgemm", step0_accelerate, true},
         {"1 naive ijk (runtime m)", naive20, true},
+        {"2 template<20> ikj restrict aligned", step2_template, true},
     };
 
     constexpr std::size_t kMaxN = 4096;
