@@ -124,6 +124,14 @@ double max_rel_err(const double* Y, const double* Yref, std::size_t n) {
     return worst;
 }
 
+bool exactly_symmetric(const double* Y, std::size_t n) {
+    for (std::size_t i = 0; i < n; ++i)
+        for (int r = 0; r < M; ++r)
+            for (int c = r + 1; c < M; ++c)
+                if (Y[i * MM + r * M + c] != Y[i * MM + c * M + r]) return false;
+    return true;
+}
+
 double seconds_since(std::chrono::steady_clock::time_point t0) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
@@ -143,6 +151,39 @@ double time_kernel(Kernel fn, const double* R, const double* S, double* Y, std::
         auto t0 = std::chrono::steady_clock::now();
         for (int r = 0; r < reps; ++r) fn(R, S, Y, n);
         ns.push_back(seconds_since(t0) * 1e9 / (static_cast<double>(reps) * n));
+    }
+    std::sort(ns.begin(), ns.end());
+    return ns[ns.size() / 2];
+}
+
+// Step 6 called with n = 1 for each matrix: switches streaming mode on and off
+// per matrix instead of once per batch. Used only to measure that switch.
+void sme_one_call_per_matrix(const double* R, const double* S, double* Y, std::size_t n) {
+    for (std::size_t i = 0; i < n; ++i) step6_sme(R, S + i * MM, Y + i * MM, 1);
+}
+
+// Split the batch into `threads` contiguous chunks, one std::thread each.
+// The kernel itself stays single-threaded: a 20x20 problem is far too small
+// to split, so parallelism lives OUTSIDE it, over independent matrices.
+// Thread creation is included in the time, as it would be in simple real code.
+double time_threads(Kernel fn, const double* R, const double* S, double* Y,
+                    std::size_t n, int threads) {
+    auto run = [&] {
+        std::vector<std::thread> pool;
+        const std::size_t chunk = n / threads;
+        for (int t = 0; t < threads; ++t) {
+            const std::size_t begin = t * chunk;
+            const std::size_t end = (t == threads - 1) ? n : begin + chunk;
+            pool.emplace_back(fn, R, S + begin * MM, Y + begin * MM, end - begin);
+        }
+        for (std::thread& th : pool) th.join();
+    };
+    run();
+    std::vector<double> ns;
+    for (int s = 0; s < 11; ++s) {
+        auto t0 = std::chrono::steady_clock::now();
+        run();
+        ns.push_back(seconds_since(t0) * 1e9 / static_cast<double>(n));
     }
     std::sort(ns.begin(), ns.end());
     return ns[ns.size() / 2];
@@ -177,16 +218,17 @@ int main() {
     // ---- correctness ---------------------------------------------------------
     naive20(R.p, S.p, Yref.p, kMaxN);
     std::printf("## Correctness (n = %zu, max relative Frobenius error vs step 1)\n\n", kMaxN);
-    std::printf("| kernel | max rel err | result |\n|---|---|---|\n");
+    std::printf("| kernel | max rel err | Y exactly symmetric? | result |\n|---|---|---|---|\n");
     bool all_ok = true;
     for (const Entry& e : kernels) {
-        if (!e.available) { std::printf("| %s | - | skipped (not supported here) |\n", e.name); continue; }
+        if (!e.available) { std::printf("| %s | - | - | skipped (not supported here) |\n", e.name); continue; }
         std::fill(Y.p, Y.p + kMaxN * MM, 0.0);
         e.fn(R.p, S.p, Y.p, kMaxN);
         const double err = max_rel_err(Y.p, Yref.p, kMaxN);
         const bool ok = err < 1e-12;
         all_ok = all_ok && ok;
-        std::printf("| %s | %.2e | %s |\n", e.name, err, ok ? "PASS" : "FAIL");
+        std::printf("| %s | %.2e | %s | %s |\n", e.name, err,
+                    exactly_symmetric(Y.p, kMaxN) ? "yes" : "no", ok ? "PASS" : "FAIL");
     }
     if (!all_ok) { std::printf("\nREFUSING to report timings: a kernel failed correctness.\n"); return 1; }
 
@@ -205,6 +247,41 @@ int main() {
             std::printf("| %s | %.1f | %.2f | %.2f | %s |\n", e.name, ns, kFlopsPerMatrix / ns,
                         base / ns, vs_prev);
             prev = ns;
+        }
+    }
+
+    // ---- what "enter streaming mode once per batch" is worth ----------------
+    if (sme_available()) {
+        std::printf("\n## Step 6: streaming mode entered once per batch vs once per matrix (n = %zu)\n\n", kMaxN);
+        std::printf("| variant | ns/matrix |\n|---|---|\n");
+        std::printf("| once per batch (step 6 as shipped) | %.1f |\n", time_kernel(step6_sme, R.p, S.p, Y.p, kMaxN));
+        std::printf("| once per matrix | %.1f |\n", time_kernel(sme_one_call_per_matrix, R.p, S.p, Y.p, kMaxN));
+    }
+
+    // ---- thread scaling: parallel over batch chunks -------------------------
+    // 8192 matrices ~ one year of hourly covariances (8760): 26 MB in, 26 MB out.
+    constexpr std::size_t kThreadN = 8192;
+    Buffer St(kThreadN * MM), Yt(kThreadN * MM);
+    make_covariances(St.p, kThreadN, 7);
+    if (const char* why = check_batch(St.p, kThreadN)) { std::printf("REFUSING: %s\n", why); return 1; }
+    if (const char* why = check_sandwich(R.p, St.p, Yt.p, kThreadN)) { std::printf("REFUSING: %s\n", why); return 1; }
+
+    const unsigned hw = std::thread::hardware_concurrency();
+    std::printf("\n## Thread scaling, n = %zu, kernel single-threaded, batch split into chunks (%u hardware threads)\n\n",
+                kThreadN, hw);
+    std::printf("| threads | step 5 NEON ns/matrix | speedup | step 6 SME ns/matrix | speedup |\n|---|---|---|---|---|\n");
+    double neon1 = 0.0, sme1 = 0.0;
+    for (int threads : {1, 2, 4, 6, 8, 12}) {
+        if (static_cast<unsigned>(threads) > hw) break;
+        const double neon = time_threads(step5_neon, R.p, St.p, Yt.p, kThreadN, threads);
+        if (threads == 1) neon1 = neon;
+        std::printf("| %d | %.1f | %.2f |", threads, neon, neon1 / neon);
+        if (sme_available()) {
+            const double sme = time_threads(step6_sme, R.p, St.p, Yt.p, kThreadN, threads);
+            if (threads == 1) sme1 = sme;
+            std::printf(" %.1f | %.2f |\n", sme, sme1 / sme);
+        } else {
+            std::printf(" - | - |\n");
         }
     }
     return 0;
