@@ -2,8 +2,8 @@
 
 | n | `R @ S @ R` batched ns/matrix | Python loop ns/matrix |
 |---|---|---|
-| 256 | 584.9 | 2343.4 |
-| 4096 | 798.0 | 2426.9 |
+| 256 | 735.1 | 2423.9 |
+| 4096 | 774.9 | 2489.2 |
 
 ## C++ kernels vs NumPy via ctypes (n = 4096, rel err must be < 1e-12)
 

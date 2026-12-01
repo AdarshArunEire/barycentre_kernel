@@ -189,6 +189,28 @@ double time_threads(Kernel fn, const double* R, const double* S, double* Y,
     return ns[ns.size() / 2];
 }
 
+// Batched Accelerate, timed two ways. Packing S depends on n, so it is cached
+// per (S, n); the timer's warm-up call does the packing for "once per fit".
+std::vector<double> g_pack, g_scratch;
+const double* g_packed_for = nullptr;
+std::size_t g_packed_n = 0;
+
+void accel_batched_packed_once(const double* R, const double* S, double* Y, std::size_t n) {
+    if (g_pack.size() < n * MM) { g_pack.resize(n * MM); g_scratch.resize(n * MM); }
+    if (S != g_packed_for || n != g_packed_n) {
+        accelerate_pack(S, g_pack.data(), n);
+        g_packed_for = S; g_packed_n = n;
+    }
+    step0_accelerate_batched(R, g_pack.data(), Y, n, g_scratch.data());
+}
+
+void accel_batched_pack_every_call(const double* R, const double* S, double* Y, std::size_t n) {
+    if (g_pack.size() < n * MM) { g_pack.resize(n * MM); g_scratch.resize(n * MM); }
+    accelerate_pack(S, g_pack.data(), n);
+    g_packed_for = nullptr;
+    step0_accelerate_batched(R, g_pack.data(), Y, n, g_scratch.data());
+}
+
 }  // namespace
 
 int main() {
@@ -198,6 +220,8 @@ int main() {
 
     const std::vector<Entry> kernels = {
         {"0 Accelerate 2x cblas_dgemm", step0_accelerate, true},
+        {"0b Accelerate batched, S packed once per fit", accel_batched_packed_once, true},
+        {"0c Accelerate batched, S packed every call", accel_batched_pack_every_call, true},
         {"1 naive ijk (runtime m)", naive20, true},
         {"2 template<20> ikj restrict aligned", step2_template, true},
         {"3 symmetry: upper triangle + mirror", step3_symmetric, true},

@@ -17,8 +17,10 @@
 // MEMORY LAYOUT (same for every kernel)
 //   Row-major, fp64. A batch is n matrices stored back to back:
 //   S[i*400 + r*20 + c] is row r, column c of S_i.
-//   One matrix is 20*20*8 = 3200 bytes = exactly 50 cache lines of 64 bytes,
-//   so if the batch starts on a 64-byte boundary, EVERY matrix does.
+//   One matrix is 20*20*8 = 3200 bytes, a multiple of 64, so if the batch
+//   starts on a 64-byte boundary, EVERY matrix does. (Apple's cache line is
+//   128 B, and 3200 is NOT a multiple of 128: every other matrix starts
+//   mid-line. Doesn't matter here, it all streams.)
 //
 // THE CONTRACT (checked once by the functions in boundary.cpp, then trusted)
 //   * M == 20, fixed at compile time (except step 1, which takes m at runtime)
@@ -33,7 +35,7 @@
 
 constexpr int M = 20;                 // matrix dimension (number of assets)
 constexpr std::size_t MM = M * M;     // doubles per matrix
-constexpr std::size_t kAlign = 64;    // bytes; one cache line on Apple silicon
+constexpr std::size_t kAlign = 64;    // bytes; enough for any vector load. NOT Apple's line size (128 B)
 
 // Nominal flop count for one sandwich done as two dense matmuls: 2 * (2*M^3).
 // GFLOP/s in the benchmark always uses this number, even for the steps that
@@ -54,6 +56,11 @@ const char* check_sandwich(const double* R, const double* S, const double* Y,
 
 // ---- the kernels, one file each --------------------------------------------
 void step0_accelerate(const double* R, const double* S, double* Y, std::size_t n);
+// 0b: whole batch in two dgemms. P = S re-ordered by accelerate_pack (once per
+// fit, n*400 doubles); H is scratch, n*400 doubles.
+void accelerate_pack(const double* S, double* P, std::size_t n);
+void step0_accelerate_batched(const double* R, const double* P, double* Y,
+                              std::size_t n, double* H);
 void step1_naive     (const double* R, const double* S, double* Y, std::size_t n, int m);
 void step2_template  (const double* R, const double* S, double* Y, std::size_t n);
 void step3_symmetric (const double* R, const double* S, double* Y, std::size_t n);

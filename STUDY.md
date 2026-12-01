@@ -30,7 +30,10 @@ numbers are from `results/bench.md` (n = 4096, single thread, Apple M6).
 * Accelerate takes **657 ns** for two dgemm calls. dgemm is brilliant for large
   matrices, but a 20×20 product is only about 16k flops, so the fixed cost of
   each call (argument checks, choosing a code path) is a big share of the time.
-  We pay it twice.
+  We pay it twice. **That baseline is unfair.** R is shared, so the whole batch
+  can be 2 dgemm calls if S's rows are re-ordered once per fit
+  (`step0_accelerate_batched.cpp`): **152 ns. That beats every kernel here.**
+  Re-ordering on every call instead: 524 ns.
 * NumPy batched `R @ S @ R` takes **798 ns**. A Python loop over the matrices
   takes **2,427 ns**. That loop overhead is why the BW fit is slow: the cost is
   the Python around the maths, not the maths.
@@ -70,7 +73,7 @@ numbers are from `results/bench.md` (n = 4096, single thread, Apple M6).
 * Step 4 (**936 ns**) is plain C++, and the compiler emitted **0 `fmla`, 696
   scalar `fmadd`**. Its cost model declined to vectorise
   (`-Rpass-missed=loop-vectorize`), and forcing it with a pragma was *slower*.
-* Step 5 (**427 ns, 2.19×; first to beat Accelerate, 1.54×**) is the same
+* Step 5 (**427 ns, 2.19×; beats per-call Accelerate 1.5×, loses to batched 2.8×**) is the same
   algorithm written in NEON intrinsics:
   `vld1q_f64`, `vfmaq_laneq_f64(acc, b, a, lane)`, `vst1q_f64`. Taking R two
   entries at a time and choosing the lane means no scalar loads.
@@ -106,7 +109,8 @@ numbers are from `results/bench.md` (n = 4096, single thread, Apple M6).
   expected.
 * **Detection:** `sysctlbyname("hw.optional.arm.FEAT_SME")`, plus `FEAT_SME_F64F64`
   (fp64 FMOPA), plus `svcntsd() == 8` (512-bit vectors). These are checked once.
-* Result: **196 ns, 3.35× Accelerate** (it varies between runs, about 190–245 ns).
+* Result: **192 ns**: 3.3× per-call Accelerate, but **1.26× slower than batched
+  Accelerate (152 ns)**. Varies between runs, about 190–245 ns.
 * Sources: the ACLE SME chapter (arm-software.github.io/acle), Arm's "SME
   Introduction" blog series, and Apple's "Determining instruction set
   characteristics" page for the sysctl names.
@@ -133,12 +137,12 @@ Say the pitch out loud twice. Answer each Q&A below without looking.
 ## Interview Q&A
 
 **1. Why not just call BLAS?**
-BLAS is built for large matrices. At 20×20 the work is about 16k flops per call
-(a few hundred ns), so the fixed cost of each dgemm call matters, and the
-sandwich needs two calls. BLAS also can't know R and S are symmetric, or that
-the size never changes. A kernel that knows those things beats it 1.5× with
-NEON and about 3× with SME. For large matrices I'd use BLAS without a second
-thought.
+Honestly, you should, if you call it right. Per matrix, dgemm pays its fixed
+cost twice per 20×20, and SME beats that 3.3×. But R is shared, so the whole
+batch is 2 big dgemms once S's rows are re-ordered (once per fit): 152 ns, which
+beats my SME kernel (192). Mine wins only when S changes every call and you
+can't pre-pack (524 vs 192). The lesson: I benchmarked against a weak baseline
+first, then built the fair one and reported that it beats me.
 
 **2. Step 3 does 24% fewer flops. Why is it 2× slower?**
 The start column became a runtime value, so the compiler couldn't keep the row
@@ -186,7 +190,8 @@ fit and R once per iteration.
 > to 1e-12. I wrote it in six measured steps. The surprises were the
 > lessons: using symmetry made it 2× *slower* until I fixed the register usage,
 > and the compiler wouldn't vectorise my fused loop, so I wrote NEON intrinsics.
-> That beat Accelerate by 1.5×. Then on SME I used symmetry to turn columns
-> into rows, so the outer products read contiguous memory and only six tiles are
-> needed. That's about 3× Accelerate on one core. Across cores NEON scales and
-> SME doesn't, so throughput and per-core speed want different code."
+> Then on SME I used symmetry to turn columns into rows, so the outer products
+> read contiguous memory: 192 ns, 3× faster than calling Accelerate per matrix.
+> Then I built the fair baseline, the whole batch in two big dgemm calls, and it
+> beat me at 152 ns. So the real lesson was: batch the problem first, then
+> hand-tune."
