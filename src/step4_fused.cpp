@@ -19,7 +19,7 @@
 //   rows i and i+1 together:
 //     phase 1: each row S[k][:] is loaded ONCE and used for BOTH t_i and t_i+1
 //              (20 accumulator registers, every FMA independent of its
-//              neighbours, so the 4 FMA pipes stay busy)
+//              neighbours, so all the core's FMA pipes can stay busy)
 //     phase 2: each row R[k][:] is loaded once and used for both Y rows
 //   Two rows is the sweet spot: 2 x 10 accumulators + a few load registers
 //   fits in the 32 NEON registers; 4 rows would need 40 and spill.

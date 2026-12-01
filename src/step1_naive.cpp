@@ -8,9 +8,9 @@
 // WHAT IT DOES
 //   T = S_i * R        (20x20 temporary)
 //   Y_i = R * T
-//   Same association as NumPy's `R @ S @ R`, which evaluates (R @ S) @ R...
-//   the other way round, but in exact arithmetic it is the same matrix and in
-//   fp64 the two orders differ only around 1e-16 relative.
+//   i.e. R (S R). NumPy's `R @ S @ R` evaluates (R S) R instead. In exact
+//   arithmetic that is the same matrix; in fp64 the two orders differ only
+//   by rounding (~1e-14 relative here, see results).
 //
 // WHY IT IS SLOW
 //   * In the innermost loop k walks DOWN a column of the right-hand matrix:
@@ -18,7 +18,8 @@
 //     different cache line, and the compiler cannot use 2-wide NEON loads
 //     because the elements it needs are not next to each other.
 //   * acc is a single running sum: every FMA must wait for the previous one
-//     (about 4 cycles on Apple cores), so the core's FMA units sit mostly idle.
+//     (a few cycles; ~4 is the public figure for recent Apple cores), so the
+//     core's several FMA units sit mostly idle.
 //   * m is unknown at compile time, so nothing can be fully unrolled.
 //   * The compiler must assume Y might overlap R or S (aliasing), which
 //     blocks reordering loads and stores.
