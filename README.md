@@ -11,19 +11,14 @@ barycentre (R = X^1/2) in [RFD](https://github.com/AdarshArunEire/Riemannian-Fac
 
 ## main result
 
-![ns per matrix by step](results/main.png)
+![ns per matrix: sme, a_acc, neon, naive](results/main.png)
 
-| step | kernel | ns/matrix |
-|---|---|---:|
-| 0 | Accelerate, 2 dgemm per matrix | 638 |
-| 0b | Accelerate batched, S packed once | 152 |
-| 0c | Accelerate batched, S packed every call | 524 |
-| 1 | naive i-j-k | 4,123 |
-| 2 | `template<20>`, i-k-j, `__restrict` | 705 |
-| 3 | upper triangle only | 1,451 |
-| 4 | fused + 2-row blocking | 924 |
-| 5 | NEON intrinsics | 426 |
-| 6 | SME `FMOPA` | 192 |
+| | your situation | use | ns/matrix |
+|---|---|---|---:|
+| sme | new S batch every call (one-shot whitening / re-centering) | this kernel, `step6_sme` | 192 |
+| a_acc | same S for many calls (fixed-point iterations in a fit) | batched Accelerate, `step0b`: pack S once, 2 dgemm per batch | 152 |
+| neon | no SME on the chip | `step5_neon` | 426 |
+| naive | baseline | `step1_naive`, i-j-k, size at runtime | 4,123 |
 
 single thread, Apple M6, n = 4096, from `results/bench.md`. chart: `scripts/plot.py`.
 
