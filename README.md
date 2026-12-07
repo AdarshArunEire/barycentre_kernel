@@ -9,6 +9,24 @@ Y_i = R · S_i · R      i = 0 … n-1,   one shared symmetric R
 the inner loop of the Karcher mean (R = X^-1/2) and Bures–Wasserstein
 barycentre (R = X^1/2) in [RFD](https://github.com/AdarshArunEire/Riemannian-Factor-Dynamics).
 
+## main result
+
+![ns per matrix by step](results/main.png)
+
+| step | kernel | ns/matrix |
+|---|---|---:|
+| 0 | Accelerate, 2 dgemm per matrix | 638 |
+| 0b | Accelerate batched, S packed once | 152 |
+| 0c | Accelerate batched, S packed every call | 524 |
+| 1 | naive i-j-k | 4,123 |
+| 2 | `template<20>`, i-k-j, `__restrict` | 705 |
+| 3 | upper triangle only | 1,451 |
+| 4 | fused + 2-row blocking | 924 |
+| 5 | NEON intrinsics | 426 |
+| 6 | SME `FMOPA` | 192 |
+
+single thread, Apple M6, n = 4096, from `results/bench.md`. chart: `scripts/plot.py`.
+
 ## when to use it
 
 | your situation | use | ns/matrix |
@@ -96,7 +114,8 @@ src/kernels.h                   interface + the rules
 src/boundary.cpp                the checks
 src/step0_accelerate*.cpp … src/step6_sme.cpp   one step per file, comments explain each
 bench/bench.cpp                 correctness + timing + threads
-results/                        raw output
+results/                        raw output + main.png
+scripts/plot.py                 bar chart from results/bench.md
 ```
 
 ## gotchas i know about
